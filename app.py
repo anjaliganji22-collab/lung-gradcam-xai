@@ -248,10 +248,7 @@ with st.sidebar:
 st.title("🫁 Explainable AI for Lung Cancer Detection Using Grad-CAM")
 st.caption("CNN Lung CT Analysis, Multi-Method XAI Heatmaps, Clinical Risk Context & Reporting")
 
-st.info(
-    "ℹ️ **Research & Educational Notice:** This prototype is for academic research and visual "
-    "explainability exploration only—not a standalone medical diagnostic device."
-)
+
 
 tab1, tab2, tab3, tab4 = st.tabs([
     "📋 1. Risk Intake & CT Analysis",
