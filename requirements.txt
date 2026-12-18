@@ -1,0 +1,10 @@
+streamlit
+torch
+torchvision
+grad-cam
+opencv-python-headless
+pillow
+pydicom
+numpy
+pandas
+reportlab
