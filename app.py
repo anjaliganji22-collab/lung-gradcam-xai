@@ -1,6 +1,5 @@
 import io
 import time
-import cv2
 import numpy as np
 import pandas as pd
 import pydicom
@@ -18,7 +17,7 @@ from reportlab.platypus import Image as RLImage, Paragraph, SimpleDocTemplate, S
 from reportlab.lib.styles import getSampleStyleSheet
 
 st.set_page_config(
-    page_title="🫁Explainable AI for Lung CT Analysis using (GRAD-CAM)",
+    page_title="🫁Explainable AI for Lung CT Analysis using(GRAD-CAM)",
     page_icon="🫁",
     layout="wide",
 )
@@ -36,16 +35,31 @@ EVAL_TFMS = transforms.Compose([
     transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
 ])
 
-if "authenticated" not in st.session_state:
-    st.session_state.authenticated = False
+DASHBOARDS = [
+    "🩺 Clinician Dashboard",
+    "🩻 Radiologist & Batch Dashboard",
+    "🔬 Researcher & Multilingual Dashboard",
+]
+
+ROLE_DEFAULT_DASHBOARD = {
+    "Clinician": "🩺 Clinician Dashboard",
+    "Radiologist": "🩻 Radiologist & Batch Dashboard",
+    "Researcher": "🔬 Researcher & Multilingual Dashboard",
+}
+
+if "logged_in" not in st.session_state:
+    st.session_state.logged_in = False
+if "user_id" not in st.session_state:
+    st.session_state.user_id = ""
 if "role" not in st.session_state:
     st.session_state.role = "Clinician"
+if "active_dashboard" not in st.session_state:
+    st.session_state.active_dashboard = DASHBOARDS[0]
 if "history" not in st.session_state:
     st.session_state.history = []
 
 
 def load_ct_image(uploaded_file):
-    """Return a PIL RGB image and optional DICOM metadata summary."""
     name = uploaded_file.name.lower()
     raw_bytes = uploaded_file.getvalue()
     meta = {"format": "Standard Image"}
@@ -60,11 +74,7 @@ def load_ct_image(uploaded_file):
             arr = arr / arr.max() * 255.0
         rgb = np.stack([arr.astype(np.uint8)] * 3, axis=-1)
         pil_img = Image.fromarray(rgb, mode="RGB")
-        meta = {
-            "format": "DICOM (.dcm)",
-            "Modality": str(getattr(ds, "Modality", "CT")),
-            "Rows x Cols": f"{getattr(ds, 'Rows', '?')} x {getattr(ds, 'Columns', '?')}",
-        }
+        meta = {"format": "DICOM (.dcm)"}
         return pil_img, meta
 
     pil_img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
@@ -72,23 +82,22 @@ def load_ct_image(uploaded_file):
 
 
 @st.cache_resource
-def load_cnn_model(arch_name: str, num_classes: int = 4):
+def load_cnn_model(arch_name: str):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     classes = DEFAULT_CLASSES
     loaded_ckpt = False
 
     if arch_name == "EfficientNet":
         model = models.efficientnet_b0(weights=None)
-        ckpt_path = "efficientnet_lung_ct.pth"
-        if ckpt_path:
-            try:
-                ckpt = torch.load(ckpt_path, map_location=device)
-                classes = ckpt.get("classes", DEFAULT_CLASSES)
-                model.classifier[1] = nn.Linear(model.classifier[1].in_features, len(classes))
-                model.load_state_dict(ckpt["model_state"])
-                loaded_ckpt = True
-            except FileNotFoundError:
-                model.classifier[1] = nn.Linear(model.classifier[1].in_features, len(classes))
+        model.classifier[1] = nn.Linear(model.classifier[1].in_features, len(classes))
+        try:
+            ckpt = torch.load("efficientnet_lung_ct.pth", map_location=device)
+            classes = ckpt.get("classes", DEFAULT_CLASSES)
+            model.classifier[1] = nn.Linear(model.classifier[1].in_features, len(classes))
+            model.load_state_dict(ckpt["model_state"])
+            loaded_ckpt = True
+        except FileNotFoundError:
+            pass
         target_layer = model.features[-1]
     else:
         model = models.resnet50(weights=models.ResNet50_Weights.DEFAULT)
@@ -115,7 +124,7 @@ def run_prediction(model, device, classes, pil_img: Image.Image):
         probs = torch.softmax(logits, dim=1)[0].cpu().numpy()
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     pred_idx = int(np.argmax(probs))
-    return tensor, pred_idx, classes[pred_idx], float(probs[pred_idx] * 100.0), elapsed_ms, probs
+    return tensor, pred_idx, classes[pred_idx], float(probs[pred_idx] * 100.0), elapsed_ms
 
 
 def generate_xai_overlays(model, target_layer, tensor, pil_img: Image.Image, pred_idx: int, methods):
@@ -160,7 +169,7 @@ def build_pdf_report(
     doc = SimpleDocTemplate(buf, pagesize=letter)
     styles = getSampleStyleSheet()
     story = [
-        Paragraph("Explainable AI Lung CT Clinical Summary (Research Prototype)", styles["Title"]),
+        Paragraph("Explainable AI Lung CT Clinical Summary", styles["Title"]),
         Spacer(1, 0.15 * inch),
         Paragraph(f"<b>Patient Name:</b> {patient_name} | <b>Age:</b> {age}", styles["Normal"]),
         Paragraph(f"<b>Baseline Clinical Risk:</b> {risk_level}", styles["Normal"]),
@@ -169,7 +178,7 @@ def build_pdf_report(
             styles["Normal"],
         ),
         Spacer(1, 0.15 * inch),
-        Paragraph(f"<b>Clinician Note / Suggestion:</b> {doctor_note or 'Review with radiologist.'}", styles["Normal"]),
+        Paragraph(f"<b>Clinician Note:</b> {doctor_note}", styles["Normal"]),
         Spacer(1, 0.2 * inch),
     ]
 
@@ -194,47 +203,66 @@ def build_pdf_report(
 
 def answer_multilingual(lang: str, question: str, pred_label: str | None) -> str:
     context_label = pred_label or "lung CT findings"
-    q = question.lower()
     if lang == "Kannada":
         return (
-            f"ಈ ಶೈಕ್ಷಣಿಕ ಮಾದರಿಯಲ್ಲಿ '{context_label}' ಸಂಬಂಧಿಸಿದ ಹೀಟ್‌ಮ್ಯಾಪ್‌ಗಳು (Grad-CAM / Grad-CAM++ / Score-CAM) "
-            f"ಚಿತ್ರದ ಯಾವ ಭಾಗಗಳು ಮಾದರಿಯ ಅಂಕಕ್ಕೆ ಹೆಚ್ಚು ಕೊಡುಗೆ ನೀಡಿವೆ ಎಂಬುದನ್ನು ತೋರಿಸುತ್ತವೆ. ಇದು ವೈದ್ಯಕೀಯ "
-            f"ನಿರ್ಣಯವಲ್ಲ; ಅರ್ಹ ವೈದ್ಯರ/ರೇಡಿಯಾಲಜಿಸ್ಟ್ ಅವರ ಪರಿಶೀಲನೆ ಅಗತ್ಯ. (ಪ್ರಶ್ನೆ: {question})"
+            f"'{context_label}' ಸಂಬಂಧಿಸಿದ ಹೀಟ್‌ಮ್ಯಾಪ್‌ಗಳು (Grad-CAM / Grad-CAM++ / Score-CAM) "
+            f"ಚಿತ್ರದ ಯಾವ ಭಾಗಗಳು ಮಾದರಿಯ ಫಲಿತಾಂಶಕ್ಕೆ ಹೆಚ್ಚು ಕೊಡುಗೆ ನೀಡಿವೆ ಎಂಬುದನ್ನು ತೋರಿಸುತ್ತವೆ. "
+            f"(ಪ್ರಶ್ನೆ: {question})"
         )
     if lang == "Hindi":
         return (
-            f"इस शैक्षणिक प्रोटोटाइप में '{context_label}' से जुड़े हीटमैप (Grad-CAM / Grad-CAM++ / Score-CAM) "
-            f"दिखाते हैं कि सीटी इमेज के किस हिस्से ने मॉडल के स्कोर को प्रभावित किया। यह अंतिम चिकित्सीय "
-            f"निदान नहीं है; डॉक्टर या रेडियोलॉजिस्ट की सलाह आवश्यक है। (प्रश्न: {question})"
+            f"'{context_label}' से जुड़े हीटमैप (Grad-CAM / Grad-CAM++ / Score-CAM) दिखाते हैं कि "
+            f"सीटी इमेज के किस हिस्से ने मॉडल के स्कोर को प्रभावित किया। (प्रश्न: {question})"
         )
-    detail = (
-        "Adenocarcinoma, squamous cell carcinoma, and large cell carcinoma are lung cancer subtypes "
-        "often studied in chest CT research alongside normal scans."
-        if "adeno" in q or "carcinoma" in q or "subtype" in q
-        else f"Heatmaps for {context_label} highlight regions influencing the CNN score and serve as an "
-             "educational explanation aid rather than a standalone clinical diagnosis."
+    return (
+        f"For {context_label}, XAI heatmaps highlight spatial regions contributing to the CNN score "
+        f"alongside clinical context. (Question: {question})"
     )
-    return f"{detail} (Question: {question})"
 
+
+def render_login_page():
+    st.title("🫁 Explainable AI for Lung Cancer Detection Using Grad-CAM")
+    st.subheader("🔐 Login Portal")
+    st.write("Sign in to access your workspace and switch between the **3 Dashboards**.")
+
+    col1, col2, col3 = st.columns([1, 1.4, 1])
+    with col2:
+        with st.form("login_form"):
+            user_id = st.text_input("User ID / Email", placeholder="e.g., dr.anjali@hospital.org")
+            passcode = st.text_input("Password", type="password", placeholder="Enter password")
+            role = st.selectbox("Select Primary Role", ["Clinician", "Radiologist", "Researcher"])
+            submitted = st.form_submit_button("🚀 Login", type="primary", use_container_width=True)
+
+            if submitted:
+                if user_id.strip() and passcode.strip():
+                    st.session_state.logged_in = True
+                    st.session_state.user_id = user_id.strip()
+                    st.session_state.role = role
+                    st.session_state.active_dashboard = ROLE_DEFAULT_DASHBOARD[role]
+                    st.rerun()
+                else:
+                    st.error("Please enter both User ID / Email and Password.")
+
+
+if not st.session_state.logged_in:
+    render_login_page()
+    st.stop()
 
 with st.sidebar:
-    st.header("🩺 Clinician Access")
-    if not st.session_state.authenticated:
-        username = st.text_input("Clinician ID / Email", placeholder="doctor@hospital.org")
-        password = st.text_input("Passcode", type="password", placeholder="••••••")
-        role = st.selectbox("Role", ["Clinician", "Radiologist", "Researcher"])
-        if st.button("🔐 Sign In", type="primary", use_container_width=True):
-            if username.strip() and password.strip():
-                st.session_state.authenticated = True
-                st.session_state.role = role
-                st.rerun()
-            else:
-                st.warning("⚠️ Enter a clinician ID and passcode to continue.")
-    else:
-        st.success(f"✅ Active Role: {st.session_state.role}")
-        if st.button("🚪 Sign Out", use_container_width=True):
-            st.session_state.authenticated = False
-            st.rerun()
+    st.markdown(f"**User:** `{st.session_state.user_id}`")
+    st.markdown(f"**Role:** `{st.session_state.role}`")
+    if st.button("🚪 Logout", use_container_width=True):
+        st.session_state.logged_in = False
+        st.rerun()
+
+    st.divider()
+    st.header("🧭 Select Dashboard")
+    selected_dash = st.radio(
+        "Switch between the 3 Dashboards",
+        DASHBOARDS,
+        index=DASHBOARDS.index(st.session_state.active_dashboard),
+    )
+    st.session_state.active_dashboard = selected_dash
 
     st.divider()
     st.header("⚙️ Model & XAI Settings")
@@ -246,19 +274,28 @@ with st.sidebar:
     )
 
 st.title("🫁 Explainable AI for Lung Cancer Detection Using Grad-CAM")
-st.caption("CNN Lung CT Analysis, Multi-Method XAI Heatmaps, Clinical Risk Context & Reporting")
+st.caption(f"Active Workspace: **{st.session_state.active_dashboard}**")
 
+# Quick top switcher across all 3 dashboards as well
+d1, d2, d3 = st.columns(3)
+with d1:
+    if st.button("🩺 1. Clinician Dashboard", use_container_width=True):
+        st.session_state.active_dashboard = DASHBOARDS[0]
+        st.rerun()
+with d2:
+    if st.button("🩻 2. Radiologist & Batch Dashboard", use_container_width=True):
+        st.session_state.active_dashboard = DASHBOARDS[1]
+        st.rerun()
+with d3:
+    if st.button("🔬 3. Researcher & Multilingual Dashboard", use_container_width=True):
+        st.session_state.active_dashboard = DASHBOARDS[2]
+        st.rerun()
 
+st.divider()
 
-tab1, tab2, tab3, tab4 = st.tabs([
-    "📋 1. Risk Intake & CT Analysis",
-    "🗂️ 2. Batch & Multi-Slice View",
-    "📊 3. ResNet50 vs. EfficientNet",
-    "📁 4. History, Q&A & PDF Export",
-])
+if st.session_state.active_dashboard == DASHBOARDS[0]:
+    st.subheader("🩺 Clinician Dashboard — Patient Risk Intake, Single CT & XAI Report")
 
-with tab1:
-    st.subheader("🩺 Pre-Scan Patient Risk Calculator")
     c1, c2, c3, c4 = st.columns(4)
     with c1:
         patient_name = st.text_input("Patient Name", value="Sample Patient")
@@ -280,17 +317,9 @@ with tab1:
     if family_history == "Yes":
         risk_points += 2
 
-    if risk_points >= 5:
-        risk_level = "🔴 High"
-    elif risk_points >= 2:
-        risk_level = "🟡 Medium"
-    else:
-        risk_level = "🟢 Low"
-
+    risk_level = "🔴 High" if risk_points >= 5 else ("🟡 Medium" if risk_points >= 2 else "🟢 Low")
     st.write(f"**Baseline Clinical Risk Score:** {risk_level} (Points: {risk_points})")
 
-    st.divider()
-    st.subheader("🩻 Single CT Image / DICOM Upload & XAI Heatmaps")
     uploaded_scan = st.file_uploader(
         "Upload a CT scan (JPG, PNG, or DCM)",
         type=["jpg", "jpeg", "png", "dcm"],
@@ -299,25 +328,25 @@ with tab1:
     if uploaded_scan is not None:
         pil_img, meta = load_ct_image(uploaded_scan)
         model, target_layer, classes, device, loaded_ckpt = load_cnn_model(selected_model)
-        tensor, pred_idx, pred_label, confidence, elapsed_ms, _ = run_prediction(
+        tensor, pred_idx, pred_label, confidence, elapsed_ms = run_prediction(
             model, device, classes, pil_img
         )
 
-        status_note = (
-            "✅ Loaded trained checkpoint"
-            if loaded_ckpt
-            else "⚠️ Checkpoint not found locally; using base weights"
+        st.caption(
+            f"{'✅ Checkpoint loaded' if loaded_ckpt else '⚠️ Base weights'} | "
+            f"{meta.get('format')} | {elapsed_ms:.1f} ms"
         )
-        st.caption(f"{status_note} | Input: {meta.get('format')} | Inference: {elapsed_ms:.1f} ms")
 
         m1, m2, m3 = st.columns(3)
         m1.metric("Predicted Class", pred_label)
         m2.metric("Confidence", f"{confidence:.2f}%")
         m3.metric("Risk Score", risk_level)
 
-        overlays = generate_xai_overlays(
-            model, target_layer, tensor, pil_img, pred_idx, xai_methods
-        ) if xai_methods else {}
+        overlays = (
+            generate_xai_overlays(model, target_layer, tensor, pil_img, pred_idx, xai_methods)
+            if xai_methods
+            else {}
+        )
 
         cols = st.columns(1 + len(overlays))
         cols[0].image(pil_img, caption="Original CT Scan", use_container_width=True)
@@ -325,11 +354,11 @@ with tab1:
             cols[idx].image(ov_img, caption=f"{m_name} Overlay", use_container_width=True)
 
         doctor_note = st.text_input(
-            "🩺 Clinician Observation / Suggestion",
-            value="Correlate visual heatmap focus with clinical presentation and CT slice context.",
+            "🩺 Clinician Note",
+            value="Correlate heatmap focus with clinical presentation and CT slice context.",
         )
 
-        if st.button("💾 Log Scan to Doctor Dashboard History"):
+        if st.button("💾 Log Scan to History"):
             st.session_state.history.append({
                 "Patient": patient_name,
                 "Age": age,
@@ -339,7 +368,7 @@ with tab1:
                 "Confidence (%)": round(confidence, 2),
                 "Note": doctor_note,
             })
-            st.success("✅ Saved record to session history.")
+            st.success("✅ Logged to session history.")
 
         first_overlay = next(iter(overlays.values()), None)
         pdf_bytes = build_pdf_report(
@@ -353,10 +382,11 @@ with tab1:
             mime="application/pdf",
         )
 
-with tab2:
-    st.subheader("🗂️ Batch CT Screening (5–10 Scans) & Multi-Slice Viewer")
+elif st.session_state.active_dashboard == DASHBOARDS[1]:
+    st.subheader("🩻 Radiologist & Batch Dashboard — Multi-Scan Screening & Slice Viewer")
+
     batch_files = st.file_uploader(
-        "Upload 5–10 CT images or DICOM slices",
+        "Upload 1–10 CT images or DICOM slices",
         type=["jpg", "jpeg", "png", "dcm"],
         accept_multiple_files=True,
     )
@@ -366,7 +396,7 @@ with tab2:
         imgs = []
         for f in batch_files[:10]:
             im, _ = load_ct_image(f)
-            _, _, label, conf, ms, _ = run_prediction(model, device, classes, im)
+            _, _, label, conf, ms = run_prediction(model, device, classes, im)
             imgs.append((f.name, im))
             rows.append({
                 "File": f.name,
@@ -377,36 +407,29 @@ with tab2:
             })
 
         st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
-        if len(imgs) > 1:
-            slice_idx = st.slider("🎞️ Slice / Scan Selector", 1, len(imgs), 1)
-        else:
-            slice_idx = 1
-        st.image(imgs[slice_idx - 1][1], caption=f"Slice #{slice_idx}: {imgs[slice_idx - 1][0]}", width=360)
+        slice_idx = st.slider("🎞️ Slice / Scan Selector", 1, len(imgs), 1) if len(imgs) > 1 else 1
         st.image(imgs[slice_idx - 1][1], caption=f"Slice #{slice_idx}: {imgs[slice_idx - 1][0]}", width=360)
 
-with tab3:
-    st.subheader("📊 CNN Architecture Comparison (ResNet50 vs. EfficientNet)")
+else:
+    st.subheader("🔬 Researcher & Multilingual Dashboard — Benchmarks, History & Q&A")
+
     bench_df = pd.DataFrame({
         "Model": ["ResNet50", "EfficientNet"],
-        "Colab Test Accuracy (%)": ["80.32%", "84.76%"],
+        "Test Accuracy (%)": ["80.32%", "84.76%"],
         "Val Accuracy (Epoch 5)": ["77.78%", "86.11%"],
         "Avg. Batch Time (ms)": ["80.52 ms", "35.02 ms"],
     })
     st.dataframe(bench_df, use_container_width=True, hide_index=True)
 
-with tab4:
-    st.subheader("📁 Doctor Dashboard History, Multilingual Q&A & PDF Report")
+    st.markdown("#### 📁 Session Scan History")
     if st.session_state.history:
         st.dataframe(pd.DataFrame(st.session_state.history), use_container_width=True, hide_index=True)
     else:
-        st.write("🕒 No scan records logged in this session yet. Analyze a scan in Tab 1 and log it.")
+        st.write("No scans logged in this session yet.")
 
-    st.markdown("#### 🌐 Multilingual Explanation Assistant (English / Kannada / Hindi)")
+    st.markdown("#### 🌐 Multilingual Q&A (English / Kannada / Hindi)")
     lang = st.selectbox("Language", ["English", "Kannada", "Hindi"])
-    question = st.text_input(
-        "Ask about terms, confidence scores, or XAI heatmaps",
-        placeholder="e.g., What does Adenocarcinoma mean?",
-    )
+    question = st.text_input("Ask a question", placeholder="e.g., How do Grad-CAM heatmaps work?")
     if question:
         last_pred = st.session_state.history[-1]["Prediction"] if st.session_state.history else None
         st.write(f"💬 **[{lang}]** {answer_multilingual(lang, question, last_pred)}")
