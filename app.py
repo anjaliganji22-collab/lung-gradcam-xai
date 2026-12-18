@@ -7,41 +7,6 @@ st.set_page_config(
     layout="wide",
 )
 
-# Clean blue-and-white styling
-st.markdown(
-    """
-    <style>
-        .main-header {
-            background: linear-gradient(90deg, #0b4f8a 0%, #1976d2 100%);
-            color: #ffffff;
-            padding: 18px 24px;
-            border-radius: 10px;
-            margin-bottom: 14px;
-        }
-        .main-header h1 {
-            color: #ffffff;
-            margin: 0;
-            font-size: 1.75rem;
-        }
-        .main-header p {
-            color: #e3f2fd;
-            margin: 4px 0 0 0;
-            font-size: 0.95rem;
-        }
-        .disclaimer-box {
-            background-color: #eef6ff;
-            border-left: 5px solid #1976d2;
-            padding: 10px 14px;
-            border-radius: 6px;
-            color: #0b3966;
-            margin-bottom: 18px;
-            font-size: 0.9rem;
-        }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
-
 if "authenticated" not in st.session_state:
     st.session_state.authenticated = False
 if "role" not in st.session_state:
@@ -50,7 +15,7 @@ if "history" not in st.session_state:
     st.session_state.history = []
 
 with st.sidebar:
-    st.markdown("### 🩺 Clinician Access")
+    st.header("Clinician Access")
     if not st.session_state.authenticated:
         username = st.text_input("Clinician ID / Email", placeholder="doctor@hospital.org")
         password = st.text_input("Passcode", type="password", placeholder="••••••")
@@ -69,7 +34,7 @@ with st.sidebar:
             st.rerun()
 
     st.divider()
-    st.markdown("### ⚙️ Model & XAI Settings")
+    st.header("Model & XAI Settings")
     selected_model = st.selectbox("CNN Backbone", ["ResNet50", "EfficientNet"])
     xai_methods = st.multiselect(
         "XAI Visualisation Methods",
@@ -77,24 +42,12 @@ with st.sidebar:
         default=["Grad-CAM", "Grad-CAM++", "Score-CAM / LIME"],
     )
 
-st.markdown(
-    """
-    <div class="main-header">
-        <h1>Explainable AI for Lung Cancer Detection (Grad-CAM)</h1>
-        <p>CNN Lung CT Analysis, Multi-Method XAI Heatmaps, Clinical Risk Context &amp; Reporting</p>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
+st.title("Explainable AI for Lung Cancer Detection Using Grad-CAM")
+st.caption("CNN Lung CT Analysis, Multi-Method XAI Heatmaps, Clinical Risk Context & Reporting")
 
-st.markdown(
-    """
-    <div class="disclaimer-box">
-        <strong>Research &amp; Educational Notice:</strong> This prototype is for academic research and
-        visual explainability exploration only—not a standalone medical diagnostic device.
-    </div>
-    """,
-    unsafe_allow_html=True,
+st.info(
+    "**Research & Educational Notice:** This prototype is for academic research and visual "
+    "explainability exploration only—not a standalone medical diagnostic device."
 )
 
 tab1, tab2, tab3, tab4 = st.tabs([
@@ -134,15 +87,17 @@ with tab1:
     else:
         risk_level = "Low"
 
-    st.info(f"Baseline Clinical Risk Score: **{risk_level}** (Points: {risk_points})")
+    st.write(f"**Baseline Clinical Risk Score:** {risk_level} (Points: {risk_points})")
 
+    st.divider()
     st.subheader("Single CT Image / DICOM Upload")
     uploaded_scan = st.file_uploader(
         "Upload a CT scan (JPG, PNG, or DCM)",
         type=["jpg", "jpeg", "png", "dcm"],
     )
     st.caption(
-        f"Selected Model: **{selected_model}** | Active XAI Methods: **{', '.join(xai_methods) if xai_methods else 'None'}** — "
+        f"Selected Model: {selected_model} | Active XAI Methods: "
+        f"{', '.join(xai_methods) if xai_methods else 'None'} — "
         "Trained CNN inference and heatmap overlays will connect here in Steps 2 & 3."
     )
 
