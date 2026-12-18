@@ -380,7 +380,11 @@ with tab2:
             })
 
         st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
-        slice_idx = st.slider("🎞️ Slice / Scan Selector", 1, len(imgs), 1)
+        if len(imgs) > 1:
+            slice_idx = st.slider("🎞️ Slice / Scan Selector", 1, len(imgs), 1)
+        else:
+            slice_idx = 1
+        st.image(imgs[slice_idx - 1][1], caption=f"Slice #{slice_idx}: {imgs[slice_idx - 1][0]}", width=360)
         st.image(imgs[slice_idx - 1][1], caption=f"Slice #{slice_idx}: {imgs[slice_idx - 1][0]}", width=360)
 
 with tab3:
